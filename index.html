@@ -1,5 +1,7 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src https:; connect-src https://json.tarkov.dev https://escapefromtarkov.fandom.com; base-uri 'none'; form-action 'none'">
+<meta name="referrer" content="no-referrer">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Tarkov quest tree</title>
 <link href="https://fonts.googleapis.com/css2?family=Barlow+Semi+Condensed:wght@400;600&display=swap" rel="stylesheet">
@@ -77,11 +79,21 @@ async function load(){
       who:names[ref(q.trader)]||'Other',
       pre:(q.taskRequirements||[]).map(r=>({id:ref(r.task),status:r.status||[]}))}});
     if(!Object.keys(Q).length)throw Error('No quests found. Top-level keys: '+Object.keys(d).join(', '));
+    if($('mode').value==='pvp-season'){
+      const pull=async f=>{const r=await fetch(API+'regular/'+f);if(!r.ok)throw Error(f+': HTTP '+r.status);return r.json()};
+      const [a,b]=await Promise.all([pull('tasks'),pull('tasks_en')]),pd=a.data||a,words=b.data||b,pt=v=>words[v]??v;
+      list(pd.questItems).forEach(o=>names[o.id]??=pt(o.name)??words[o.name]);
+      const titles=new Set(Object.values(Q).map(q=>q.title));
+      list(pd.tasks||pd).forEach(q=>{if(!q||!q.id||!q.name||names[ref(q.trader)]!=='Ref'||Q[q.id]||titles.has(pt(q.name)))return;
+        Q[q.id]={...q,title:pt(q.name),t:pt,who:'Ref',copied:true,pre:(q.taskRequirements||[]).map(r=>({id:ref(r.task),status:r.status||[]}))}});
+      fill('trader','All traders',Object.values(Q).map(q=>q.who));
+      fill('map','All maps',Object.values(Q).flatMap(mapsOf));
+    }
     computeEff();
     try{done=new Set(JSON.parse(localStorage.getItem(key())||'[]'))}catch(e){done=new Set()}
     fill('trader','All traders',Object.values(Q).map(q=>q.who));
     fill('map','All maps',Object.values(Q).flatMap(mapsOf));
-    draw();wikiGates();
+    draw();wikiGates();compare();
   }catch(e){$('status').textContent='Could not load: '+e.message}
 }
 function computeEff(){Object.values(Q).forEach(q=>q.eff=null);
@@ -103,12 +115,23 @@ async function wikiGates(){const set=Q;let cache={};try{cache=JSON.parse(localSt
   await Promise.all([1,2,3,4].map(worker));if(set!==Q)return;
   try{localStorage.setItem('wiki-gates',JSON.stringify(cache))}catch(e){}
   computeEff();redraw(draw);if(sel)show();if(fail)$('status').textContent+=`. ${fail} wiki pages could not be read`}
+async function compare(){
+  if($('mode').value!=='pvp-season'){if(!sel)$('info').textContent='Select a quest to see what it needs.';return}
+  const set=Q;
+  try{const j=await (await fetch(API+'regular/tasks')).json(),d=j.data||j,pvp={},now={};
+    list(d.tasks||d).forEach(q=>{if(q&&q.id&&q.name){const n=names[ref(q.trader)]||'Other';pvp[n]=(pvp[n]||0)+1}});
+    Object.values(set).forEach(q=>now[q.who]=(now[q.who]||0)+1);
+    if(set!==Q||sel)return;
+    $('info').innerHTML='<h2>Season vs PvP</h2><p><small>Quests listed in the tarkov.dev data. Ref includes quests copied from PvP. Some differences are expected, but a large gap may mean the season list is incomplete.</small></p><ul>'+
+      [...new Set([...Object.keys(pvp),...Object.keys(now)])].sort().map(n=>`<li>${esc(n)}: ${now[n]||0} in Season, ${pvp[n]||0} in PvP</li>`).join('')+'</ul>';
+  }catch(e){if(!sel)$('info').textContent='Could not load PvP counts to compare.'}
+}
 function loyalty(q){const a=(q.traderRequirements||[]).map(r=>{const id=ref(r.trader),v=r.value??r.level,isLL=/level/i.test(r.requirementType||'level');
   return {name:names[id]||'Trader',isLL,v,op:r.compareMethod||'>=',lv:isLL?(T[id]||[]).find(l=>l.level==v):null}});
   if(q.w?.ll>1&&!a.some(g=>g.isLL&&g.name===q.who)){const id=ref(q.trader);a.push({name:q.who,isLL:true,v:q.w.ll,op:'>=',lv:(T[id]||[]).find(l=>l.level==q.w.ll)})}
   return a}
 const gateText=g=>g.isLL?`${g.name} LL${g.v}`:`${g.name} rep ${g.op} ${g.v}`;
-function extras(q){const a=[];if(q.requiredPrestige)a.push('Prestige required');
+function extras(q){const a=[];if(q.copied)a.push('Copied from PvP');if(q.requiredPrestige)a.push('Prestige required');
   if(q.availableDelaySecondsMin)a.push(`${Math.round(q.availableDelaySecondsMin/360)/10} h wait`);
   if(q.factionName&&q.factionName!=='Any')a.push(q.factionName+' only');return a}
 const gateKey=q=>[...loyalty(q).map(gateText),countText(q)].filter(Boolean).join(' + ')||'Player level only';
@@ -163,22 +186,22 @@ const section=(h,a)=>a.length?`<h3>${h}</h3><ul>${a.map(x=>`<li>${x}</li>`).join
 const qlink=id=>`<span class="link" data-id="${esc(id)}">${esc(Q[id]?.title||id)}</span>${done.has(id)?' ✓':''}`;
 function show(){
   const q=Q[sel];if(!q)return;
-  const gates=loyalty(q).map(g=>esc(gateText(g))+(g.lv?`<br><small>${esc(g.name)} LL${g.v} needs player level ${g.lv.requiredPlayerLevel??'?'}, reputation ${g.lv.requiredReputation??'?'}, ${(g.lv.requiredCommerce??0).toLocaleString()} spent</small>`:''));
+  const gates=loyalty(q).map(g=>esc(gateText(g))+(g.lv?`<br><small>${esc(g.name)} LL${g.v} needs player level ${esc(g.lv.requiredPlayerLevel??'?')}, reputation ${esc(g.lv.requiredReputation??'?')}, ${(g.lv.requiredCommerce??0).toLocaleString()} spent</small>`:''));
   if(q.eff)gates.unshift(`Player level ${q.eff}`+(q.eff>(q.minPlayerLevel||0)?' <small>(set by loyalty or an earlier quest)</small>':''));
   if(q.w?.n)gates.push(esc(`${countText(q)} (you have ticked ${have(q)})`));
   gates.push(...extras(q).map(esc));
   const objs=(q.objectives||[]).map(o=>{const it=itemsOf(o);
-    return esc(q.t(o.description))+(o.count>1?` × ${o.count}`:'')+(o.foundInRaid?' <b>(found in raid)</b>':'')+(o.optional?' (optional)':'')+
+    return esc(q.t(o.description))+(o.count>1?` × ${+o.count}`:'')+(o.foundInRaid?' <b>(found in raid)</b>':'')+(o.optional?' (optional)':'')+
     (it.length?`<br><small>${esc(it.slice(0,6).join(' / '))}${it.length>6?' and more':''}</small>`:'')});
   const keys=[...(q.neededKeys||[]).map(k=>k.keys||[]),...(q.objectives||[]).flatMap(o=>o.requiredKeys||[])]
     .map(g=>esc([].concat(g).map(k=>names[ref(k)]||ref(k)).join(' or '))).filter(Boolean);
   const next=Object.keys(Q).filter(id=>Q[id].pre.some(p=>p.id===sel));
   $('info').innerHTML=`<h2 style="--c:${col(q.who)}">${pic(q.who)}${esc(q.title)}</h2><small>${esc(q.who)} · ${esc(mapsOf(q).join(', ')||'Any map')}${q.kappaRequired?' · Kappa':''}${q.lightkeeperRequired?' · Lightkeeper':''}</small>
   <p><label><input type="checkbox" id="chk" ${done.has(sel)?'checked':''}> Completed</label> <button id="allpre">Complete this and all before it</button></p>`+
-  section('To unlock',gates)+section('Previous quests',q.pre.map(p=>qlink(p.id)+` <small>${esc(p.status.join(' or '))}</small>`))+
+  section('To unlock',gates)+section('Previous quests',q.pre.map(p=>qlink(p.id)+` <small>${esc([].concat(p.status).join(' or '))}</small>`))+
   section('Objectives',objs)+section('Keys',[...new Set(keys)])+section('Whole chain before this',[...ancestors(sel)].reverse().map(qlink))+
   section('Unlocks',next.map(qlink))+
-  (q.wikiLink?`<p><a href="${esc(q.wikiLink)}" target="_blank" rel="noopener">Open wiki page</a> <button id="wiki">Load wiki notes</button></p><div id="notes"></div>`:'');
+  (/^https:\/\/escapefromtarkov\.fandom\.com\//.test(q.wikiLink)?`<p><a href="${esc(q.wikiLink)}" target="_blank" rel="noopener">Open wiki page</a> <button id="wiki">Load wiki notes</button></p><div id="notes"></div>`:'');
   $('chk').onchange=e=>toggle([sel],e.target.checked);$('allpre').onclick=()=>toggle([sel,...ancestors(sel)],true);
   if($('wiki'))$('wiki').onclick=()=>wiki(q);
 }
