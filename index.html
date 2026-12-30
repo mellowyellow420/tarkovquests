@@ -15,6 +15,7 @@ h1{font-size:22px;margin:0 12px 0 0}
 input,select,button{font:inherit;color:var(--ink);background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:6px 10px}
 button{cursor:pointer}#trader{display:none}
 #lvlbar{display:flex;align-items:center;gap:8px}#level{width:70px}#slide{width:180px;padding:0}
+button.on{background:var(--ink);color:var(--card)}.page{max-width:820px;margin:0 auto;padding:8px 12px}.row{display:flex;gap:10px;background:var(--card);border:1px solid var(--line);border-radius:8px;padding:8px 10px;margin:6px 0;cursor:pointer}.row input{width:20px;height:20px;flex-shrink:0}.row.got{opacity:.5;text-decoration:line-through}
 #chips{display:flex;gap:8px;overflow-x:auto;padding:0 16px 12px;background:var(--card);border-bottom:1px solid var(--line);flex-shrink:0}
 .face{width:28px;height:28px;border-radius:50%;object-fit:cover;vertical-align:middle;margin-right:8px;border:2px solid var(--c,var(--line))}h2 .face{width:52px;height:52px}
 .chip{white-space:nowrap;border-left:6px solid var(--c);text-align:left}
@@ -32,7 +33,7 @@ h2{margin:0 0 4px;font-size:24px;border-left:6px solid var(--c);padding-left:10p
 h3{font-size:16px;margin:18px 0 6px;border-bottom:2px solid var(--line)}ul{margin:0;padding-left:18px}li{margin-bottom:4px}
 a{color:inherit}.link{cursor:pointer;text-decoration:underline}small{color:var(--dim)}
 </style></head><body>
-<header><h1>Tarkov quest tree</h1>
+<header><h1>Tarkov quest tree</h1><span id="tabs"><button data-v="quests" class="on">Quests</button> <button data-v="items">Items</button> <button data-v="endings">Endings</button></span>
 <select id="mode"><option value="regular">PvP</option><option value="pve">PvE</option><option value="pvp-season">Season</option></select>
 <select id="trader"></select><select id="map"></select>
 <input id="search" placeholder="Search quest or item">
@@ -140,7 +141,37 @@ function mapsOf(q){return [...new Set([q.map,...(q.objectives||[]).flatMap(o=>o.
 function itemsOf(o){return [...(o.items||[]),o.item,o.questItem,o.markerItem].filter(Boolean).map(i=>names[ref(i)]||ref(i))}
 function ancestors(id,set=new Set()){(Q[id]?.pre||[]).forEach(p=>{if(Q[p.id]&&!set.has(p.id)){set.add(p.id);ancestors(p.id,set)}});return set}
 
+let view='quests',route='Survivor';
+const stored=k=>{try{return new Set(JSON.parse(localStorage.getItem(k)||'[]'))}catch(e){return new Set()}};
+const row=(attr,id,on,html)=>`<label class="row ${on?'got':''}"><input type="checkbox" ${attr}="${esc(id)}" ${on?'checked':''}><span>${html}</span></label>`;
+function items(){chips();const tr=$('trader').value,lv=+$('level').value,s=$('search').value.toLowerCase(),got=stored('items-'+$('mode').value);
+  const G={'Hand in: found in raid':{},'Hand in or sell':{},'Plant, place or mark':{},'Weapon builds':{},'Keys':{}};
+  const add=(g,name,n,id)=>{const e=G[g][name]??={n:0,q:new Set()};e.n+=n;e.q.add(id)};
+  const label=a=>a.slice(0,3).join(' or ')+(a.length>3?` (or ${a.length-3} more)`:'');
+  Object.entries(Q).forEach(([id,q])=>{if(done.has(id)||(tr&&q.who!==tr)||(lv&&q.eff>lv)||($('kappa').checked&&!q.kappaRequired))return;
+    (q.objectives||[]).forEach(o=>{const t=o.type||'',a=itemsOf(o);
+      if(a.length&&!o.optional){const g=/build/i.test(t)?'Weapon builds':/plant|mark|place/i.test(t)?'Plant, place or mark':/give|sell/i.test(t)&&!/quest/i.test(t)?(o.foundInRaid?'Hand in: found in raid':'Hand in or sell'):'';
+        if(g)add(g,label(a),+o.count||1,id)}
+      (o.requiredKeys||[]).forEach(k=>add('Keys',label([].concat(k).map(x=>names[ref(x)]||ref(x))),0,id))});
+    (q.neededKeys||[]).forEach(k=>add('Keys',label((k.keys||[]).map(x=>names[ref(x)]||ref(x))),0,id))});
+  $('tree').innerHTML='<div class="page"><p><small>Totals for quests you haven’t completed, using your trader, level, Kappa and search filters.</small></p>'+
+    Object.entries(G).map(([g,o])=>{const k=Object.keys(o).filter(n=>n&&n.toLowerCase().includes(s)).sort();
+      return k.length?`<h3>${g} (${k.filter(n=>got.has(g+n)).length}/${k.length})</h3>`+k.map(n=>row('data-item',g+n,got.has(g+n),
+        `<b>${o[n].n?o[n].n.toLocaleString()+' × ':''}${esc(n)}</b><br><small>${[...o[n].q].map(qlink).join(', ')}</small>`)).join(''):''}).join('')+'</div>'}
+const START=['Build Intelligence Center level 1','Talk to Mr. Kerman, wait for him to reach out, then talk to Prapor and Mr. Kerman again','If you gave Prapor the case: find the Note from Prapor’s men on Lighthouse (southern hill camp) and read it in Notes','If you gave Prapor the case: win it back through Lightkeeper (3 Blue Folders materials, yellow flare at ULTRA on Interchange, 15 kills there in one raid)','Get the Experimental signal jammer from The Lab','Craft the case open with the jammer and a Toolset (Workbench 1, 25 h), then read the RFID card manual'];
+const ACCEPT=['Accept Mr. Kerman’s offer','Get the Laboratory master pass from Kruglov’s office safe','Survive 30 minutes total on The Lab until the encryption device objective fails','Give Mechanic 40 Physical Bitcoins for Elektronik’s key','Get the encryption device from Elektronik’s apartment on Streets','Craft the activated keycard (Intel Center 1, needs a Blank RFID keycard) and swipe it at the Shoreline port intercom'];
+const END=['At the Shoreline intercom between 21:00 and 06:00, start the Terminal escape','Cross Terminal and reach the Zubr boat'];
+const ROUTES={
+  Survivor:[...START,'Refuse Mr. Kerman’s offer. This locks Survivor','Use the activated card at the Shoreline port intercom','Pay Prapor 300,000,000 roubles if you gave him the case, or 500,000,000 if you kept it','If you kept the case, within 72 h: convert the four evidence folders to an SSD','If you kept the case, within 72 h: eliminate 50 targets on Streets','If you kept the case, within 72 h: eliminate 4 PMCs in one raid',...END],
+  Savior:[...START,...ACCEPT,'Agree to find dirt on TerraGroup','Upgrade Intelligence Center to level 3','Hand over 8 of the 9 major evidence items','Do Fence’s assignments while keeping Fence above 4.0','Reach 0.4 with BTR Driver through The Price of Independence (do not finish Choose Your Friends Wisely)','Get the flash drive with hash codes from Fence and have Solar Power level 1','Keep Secure container Alpha-1 with the evidence in your task inventory',...END],
+  Debtor:[...START,...ACCEPT,'Agree to find dirt on TerraGroup','Hand in 2 major evidence items, then refuse to hand in more','Ask the traders how to leave Tarkov','Give Lightkeeper the military flash drive with compiled topographic intel','Eliminate 30 PMCs on Woods','Give Lightkeeper 100 PMC dogtags','Stash 6 Sacred Amulets in the Lighthouse island stash room',...END],
+  Fallen:[...START,...ACCEPT,'Refuse to find dirt on TerraGroup. This locks Fallen','If you kept the case: give Prapor 50 military or advanced electronics, a Theta, Epsilon or Kappa container and 40 full-durability repair kits','Hand over the Case with dangerous cargo and $1,000,000','Build Solar Power level 1',...END]};
+function endings(){chips();const got=stored('ending-steps'),a=ROUTES[route];
+  $('tree').innerHTML='<div class="page"><p>'+Object.keys(ROUTES).map(r=>`<button data-route="${r}" class="${r===route?'on':''}">${r}</button> `).join('')+
+    `</p><h3>${route}: ${a.filter(x=>got.has(x)).length}/${a.length} steps</h3>`+a.map(x=>row('data-step',x,got.has(x),esc(x))).join('')+
+    '<p><small>Summarized from a <a href="https://timesaver.gg/blog/tarkov-the-ticket-quest-guide" target="_blank" rel="noopener">guide to The Ticket</a> written for patch 1.2.5 (October 2026). Check the <a href="https://escapefromtarkov.fandom.com/wiki/The_Ticket" target="_blank" rel="noopener">wiki</a> before any choice you can’t undo.</small></p></div>'}
 function draw(){
+  if(view==='items')return items();if(view==='endings')return endings();
   const tr=$('trader').value,mp=$('map').value,s=$('search').value.toLowerCase();
   let ids=Object.keys(Q).filter(id=>{const q=Q[id];return (!tr||q.who===tr)&&(!mp||mapsOf(q).includes(mp))&&(!$('kappa').checked||q.kappaRequired)&&
     (!s||(q.title+' '+(q.objectives||[]).flatMap(itemsOf).slice(0,30).join(' ')).toLowerCase().includes(s))});
@@ -220,9 +251,14 @@ async function wiki(q){
 }
 function redraw(f){const t=$('tree'),x=t.scrollLeft,y=t.scrollTop;f();t.scrollTo(x,y)}
 function pick(e){const k=e.target.closest('[data-tick]');if(k){const i=k.dataset.tick;redraw(()=>toggle([i],!done.has(i)));return}
-  const n=e.target.closest('[data-id]');if(!n)return;sel=n.dataset.id;redraw(draw);show()}
+  const n=e.target.closest('[data-id]');if(!n)return;e.preventDefault();sel=n.dataset.id;redraw(draw);show()}
 $('tree').onclick=$('info').onclick=pick;
 $('tree').onkeydown=e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();pick(e)}};
+$('tabs').onclick=e=>{const b=e.target.closest('[data-v]');if(!b)return;view=b.dataset.v;[...$('tabs').children].forEach(x=>x.className=x===b?'on':'');draw();$('tree').scrollTo(0,0)};
+$('tree').addEventListener('change',e=>{const d=e.target.dataset,isItem=d.item!==undefined,v=isItem?d.item:d.step;if(v===undefined)return;
+  const k=isItem?'items-'+$('mode').value:'ending-steps',set=stored(k);e.target.checked?set.add(v):set.delete(v);
+  try{localStorage.setItem(k,JSON.stringify([...set]))}catch(x){}redraw(draw)});
+$('tree').addEventListener('click',e=>{const r=e.target.closest('[data-route]');if(r){route=r.dataset.route;draw()}});
 $('chips').onclick=e=>{const b=e.target.closest('[data-t]');if(b){$('trader').value=b.dataset.t;draw();$('tree').scrollTo(0,0)}};
 ['trader','map','kappa'].forEach(i=>$(i).onchange=draw);$('search').oninput=draw;$('mode').onchange=load;
 function setLevel(v){const n=v===''?'':Math.min(79,Math.max(1,Math.round(+v)||1));$('level').value=n;$('slide').value=n||79;
