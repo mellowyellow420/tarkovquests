@@ -1,0 +1,212 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Tarkov quest tree</title>
+<link href="https://fonts.googleapis.com/css2?family=Barlow+Semi+Condensed:wght@400;600&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:light dark;--bg:#eef0f2;--card:#fff;--ink:#1b2026;--dim:#66707b;--line:#cfd5db;--hi:#1b2026}
+@media(prefers-color-scheme:dark){:root{--bg:#14171b;--card:#1f242a;--ink:#e8ebee;--dim:#939da8;--line:#39414a;--hi:#fff}}
+*{box-sizing:border-box}html,body{height:100%;margin:0}
+body{font:15px/1.45 "Barlow Semi Condensed",Arial Narrow,sans-serif;background:var(--bg);color:var(--ink);display:flex;flex-direction:column}
+header{display:flex;gap:10px;flex-wrap:wrap;align-items:center;padding:12px 16px;background:var(--card)}
+h1{font-size:22px;margin:0 12px 0 0}
+input,select,button{font:inherit;color:var(--ink);background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:6px 10px}
+button{cursor:pointer}#trader{display:none}
+#lvlbar{display:flex;align-items:center;gap:8px}#level{width:70px}#slide{width:180px;padding:0}
+#chips{display:flex;gap:8px;overflow-x:auto;padding:0 16px 12px;background:var(--card);border-bottom:1px solid var(--line);flex-shrink:0}
+.face{width:28px;height:28px;border-radius:50%;object-fit:cover;vertical-align:middle;margin-right:8px;border:2px solid var(--c,var(--line))}h2 .face{width:52px;height:52px}
+.chip{white-space:nowrap;border-left:6px solid var(--c);text-align:left}
+.chip.on{background:var(--c);color:#fff}.chip small{color:inherit;opacity:.75;margin-left:6px}
+main{flex:1;display:flex;min-height:0}#tree{flex:1;overflow:auto;padding:8px}
+aside{width:360px;overflow:auto;padding:18px;background:var(--card);border-left:1px solid var(--line)}
+@media(max-width:700px){main{flex-direction:column}aside{width:auto;height:45%}}
+text{fill:var(--ink);font-size:14px;font-weight:600}text.sub{font-size:11px;font-weight:400;fill:var(--dim)}
+g.q{cursor:pointer}.box{fill:var(--card);fill:color-mix(in srgb,var(--c) 14%,var(--card));stroke:var(--c);stroke-width:1.2}
+.stripe{fill:var(--c)}.tick{fill:var(--card);stroke:var(--c);stroke-width:2}.mark{fill:none;stroke:#fff;stroke-width:2.5}
+g.q.done .tick{fill:var(--c)}g.q.done .box{fill:var(--card);stroke-dasharray:4 3}g.q.done text{fill:var(--dim);text-decoration:line-through}
+g.q.chain .box{stroke-width:2.5}g.q.sel .box{stroke:var(--hi);stroke-width:3}g.q.fade{opacity:.3}
+.lane{fill:var(--c);opacity:.07}path.edge{fill:none;stroke:var(--c);opacity:.5;stroke-width:1.5}path.edge.chain{opacity:1;stroke-width:3}
+h2{margin:0 0 4px;font-size:24px;border-left:6px solid var(--c);padding-left:10px}
+h3{font-size:16px;margin:18px 0 6px;border-bottom:2px solid var(--line)}ul{margin:0;padding-left:18px}li{margin-bottom:4px}
+a{color:inherit}.link{cursor:pointer;text-decoration:underline}small{color:var(--dim)}
+</style></head><body>
+<header><h1>Tarkov quest tree</h1>
+<select id="mode"><option value="regular">PvP</option><option value="pve">PvE</option><option value="pvp-season">Season</option></select>
+<select id="trader"></select><select id="map"></select>
+<input id="search" placeholder="Search quest or item">
+<label><input type="checkbox" id="kappa"> Kappa only</label>
+<span id="lvlbar"><label for="level">My level</label> <input type="range" id="slide" min="1" max="79" value="79" aria-label="Level slider"> <input type="number" id="level" min="1" max="79" placeholder="All"></span>
+<label><input type="checkbox" id="hide"> Hide completed</label>
+<label><input type="checkbox" id="now"> Only unlocked by my ticks</label>
+<button id="out">−</button><button id="in">+</button><small id="status"></small></header>
+<nav id="chips"></nav>
+<main><div id="tree"></div><aside id="info">Select a quest to see what it needs.</aside></main>
+<script>
+const $=id=>document.getElementById(id), API='https://json.tarkov.dev/';
+let IMG={},T={},Q={},names={},sel=null,zoom=1,done=new Set();
+const COL={Prapor:'#d9534f',Therapist:'#d65c9a',Skier:'#3b82d6',Peacekeeper:'#2aa6b8',Mechanic:'#8b6fd6',Ragman:'#d9822b',Jaeger:'#4a9a4f',Fence:'#8a8f98',Lightkeeper:'#c2a11f',Ref:'#b5533c','BTR Driver':'#7d8c3a'};
+const pic=n=>IMG[n]?`<img class="face" src="${esc(IMG[n])}" alt="" onerror="this.remove()">`:'';
+const col=n=>COL[n]||`hsl(${[...n].reduce((a,c)=>a+c.charCodeAt(0),0)*47%360} 50% 50%)`;
+function toggle(ids,on){ids.forEach(i=>on?done.add(i):done.delete(i));try{localStorage.setItem(key(),JSON.stringify([...done]))}catch(x){}draw();if(sel)show()}
+function chips(){const all={};Object.entries(Q).forEach(([id,q])=>{const a=all[q.who]??=[0,0];a[1]++;if(done.has(id))a[0]++});
+  const cur=$('trader').value;
+  $('chips').innerHTML=`<button class="chip ${cur?'':'on'}" style="--c:#66707b" data-t="">All<small>${Object.keys(Q).filter(i=>done.has(i)).length}/${Object.keys(Q).length}</small></button>`+
+  Object.keys(all).sort().map(n=>`<button class="chip ${cur===n?'on':''}" style="--c:${col(n)}" data-t="${esc(n)}">${pic(n)}${esc(n)}<small>${all[n][0]}/${all[n][1]}</small></button>`).join('')}
+const esc=s=>String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const ref=x=>x&&typeof x==='object'?x.id:x;
+const list=x=>Array.isArray(x)?x:Object.values(x||{});
+const key=()=>'quests-done-'+$('mode').value;
+const get=async p=>{const r=await fetch(API+$('mode').value+'/'+p);if(!r.ok)throw Error(p+': HTTP '+r.status);return r.json()};
+
+async function load(){
+  $('status').textContent='Loading (the item file is large)…';sel=null;
+  try{
+    const files=['tasks','traders','maps','items'];
+    const raw=await Promise.all(files.flatMap(f=>[get(f),get(f+'_en').catch(()=>({data:{}}))]));
+    const dict=Object.assign({},...raw.filter((_,i)=>i%2).map(r=>r.data||r));
+    const t=v=>dict[v]??v;
+    const part=(i,k)=>{const d=raw[i*2].data||raw[i*2];return list(d[k]||d)};
+    names={};
+    [['traders',1],['maps',2],['items',3]].forEach(([k,i])=>part(i,k).forEach(o=>o&&o.id&&(names[o.id]=t(o.name))));
+    IMG={};part(1,'traders').forEach(o=>o&&o.id&&(IMG[names[o.id]]=o.imageLink||`https://assets.tarkov.dev/${o.id}.webp`));
+    T={};part(1,'traders').forEach(o=>o&&o.id&&(T[o.id]=list(o.levels)));
+    const d=raw[0].data||raw[0];
+    list(d.questItems).forEach(o=>names[o.id]=t(o.name));
+    Q={};
+    part(0,'tasks').forEach(q=>{if(q&&q.id&&q.name)Q[q.id]={...q,title:t(q.name),t,
+      who:names[ref(q.trader)]||'Other',
+      pre:(q.taskRequirements||[]).map(r=>({id:ref(r.task),status:r.status||[]}))}});
+    if(!Object.keys(Q).length)throw Error('No quests found. Top-level keys: '+Object.keys(d).join(', '));
+    computeEff();
+    try{done=new Set(JSON.parse(localStorage.getItem(key())||'[]'))}catch(e){done=new Set()}
+    fill('trader','All traders',Object.values(Q).map(q=>q.who));
+    fill('map','All maps',Object.values(Q).flatMap(mapsOf));
+    draw();wikiGates();
+  }catch(e){$('status').textContent='Could not load: '+e.message}
+}
+function computeEff(){Object.values(Q).forEach(q=>q.eff=null);
+  const eff=(id,seen=new Set())=>{const q=Q[id];if(q.eff!=null)return q.eff;if(seen.has(id))return 0;seen.add(id);
+    const v=Math.max(q.minPlayerLevel||0,...loyalty(q).map(g=>g.lv?.requiredPlayerLevel||0),...q.pre.filter(r=>Q[r.id]).map(r=>eff(r.id,seen)));seen.delete(id);return q.eff=v};
+  Object.keys(Q).forEach(i=>eff(i))}
+const llOf=q=>Math.max(1,...loyalty(q).filter(g=>g.isLL&&g.name===q.who).map(g=>+g.v));
+const have=q=>[...done].filter(i=>Q[i]&&Q[i].who===q.who&&llOf(Q[i])===q.w.need).length;
+const countText=q=>q.w?.n?`${q.w.n} LL${q.w.need} ${q.who} quests done`:'';
+async function wikiGates(){const set=Q;let cache={};try{cache=JSON.parse(localStorage.getItem('wiki-gates')||'{}')}catch(e){}
+  const todo=[];Object.values(set).forEach(q=>{const page=q.wikiLink?.split('/wiki/')[1];if(!page)return;const c=cache[page];if(c&&Date.now()-c.t<6048e5)q.w=c;else todo.push([q,page])});
+  let n=0,fail=0;const total=todo.length;
+  const worker=async()=>{while(todo.length&&set===Q){const [q,page]=todo.pop();
+    try{const j=await (await fetch('https://escapefromtarkov.fandom.com/api.php?action=parse&prop=text&format=json&origin=*&redirects=1&page='+encodeURIComponent(decodeURIComponent(page)))).json();
+      const x=new DOMParser().parseFromString(j.parse.text['*'],'text/html').body.textContent;
+      const a=x.match(/Loyalty level\s*:?\s*([1-4])/i),b=x.match(/LL\s*([1-4])\s*quests completed\s*:?\s*(\d+)/i);
+      q.w=cache[page]={ll:a?+a[1]:0,need:b?+b[1]:0,n:b?+b[2]:0,t:Date.now()}}catch(e){fail++}
+    if(set===Q)$('status').textContent=`Reading wiki requirements ${++n}/${total}`}};
+  await Promise.all([1,2,3,4].map(worker));if(set!==Q)return;
+  try{localStorage.setItem('wiki-gates',JSON.stringify(cache))}catch(e){}
+  computeEff();redraw(draw);if(sel)show();if(fail)$('status').textContent+=`. ${fail} wiki pages could not be read`}
+function loyalty(q){const a=(q.traderRequirements||[]).map(r=>{const id=ref(r.trader),v=r.value??r.level,isLL=/level/i.test(r.requirementType||'level');
+  return {name:names[id]||'Trader',isLL,v,op:r.compareMethod||'>=',lv:isLL?(T[id]||[]).find(l=>l.level==v):null}});
+  if(q.w?.ll>1&&!a.some(g=>g.isLL&&g.name===q.who)){const id=ref(q.trader);a.push({name:q.who,isLL:true,v:q.w.ll,op:'>=',lv:(T[id]||[]).find(l=>l.level==q.w.ll)})}
+  return a}
+const gateText=g=>g.isLL?`${g.name} LL${g.v}`:`${g.name} rep ${g.op} ${g.v}`;
+function extras(q){const a=[];if(q.requiredPrestige)a.push('Prestige required');
+  if(q.availableDelaySecondsMin)a.push(`${Math.round(q.availableDelaySecondsMin/360)/10} h wait`);
+  if(q.factionName&&q.factionName!=='Any')a.push(q.factionName+' only');return a}
+const gateKey=q=>[...loyalty(q).map(gateText),countText(q)].filter(Boolean).join(' + ')||'Player level only';
+function fill(id,label,vals){$(id).innerHTML=`<option value="">${label}</option>`+[...new Set(vals)].filter(Boolean).sort().map(v=>`<option>${esc(v)}</option>`).join('')}
+function mapsOf(q){return [...new Set([q.map,...(q.objectives||[]).flatMap(o=>o.maps||[])].map(m=>names[ref(m)]).filter(Boolean))]}
+function itemsOf(o){return [...(o.items||[]),o.item,o.questItem,o.markerItem].filter(Boolean).map(i=>names[ref(i)]||ref(i))}
+function ancestors(id,set=new Set()){(Q[id]?.pre||[]).forEach(p=>{if(Q[p.id]&&!set.has(p.id)){set.add(p.id);ancestors(p.id,set)}});return set}
+
+function draw(){
+  const tr=$('trader').value,mp=$('map').value,s=$('search').value.toLowerCase();
+  let ids=Object.keys(Q).filter(id=>{const q=Q[id];return (!tr||q.who===tr)&&(!mp||mapsOf(q).includes(mp))&&(!$('kappa').checked||q.kappaRequired)&&
+    (!s||(q.title+' '+(q.objectives||[]).flatMap(itemsOf).slice(0,30).join(' ')).toLowerCase().includes(s))});
+  const lv=+$('level').value,hide=$('hide').checked,now=$('now').checked;
+  const fits=id=>(!lv||Q[id].eff<=lv)&&(!hide||!done.has(id))&&(!now||done.has(id)||(!Q[id].w?.n||have(Q[id])>=Q[id].w.n)&&Q[id].pre.every(r=>!Q[r.id]||done.has(r.id)||r.status.includes('active')&&Q[r.id].pre.every(x=>!Q[x.id]||done.has(x.id))));
+  ids=ids.filter(fits);
+  const shown=new Set(ids);if(!lv&&!hide&&!now)ids.forEach(id=>ancestors(id).forEach(a=>shown.add(a)));
+  $('status').textContent=ids.length+' of '+Object.keys(Q).length+' quests shown';
+  const memo={},depth=(id,seen=new Set())=>{if(id in memo)return memo[id];if(seen.has(id))return 0;seen.add(id);
+    const v=Math.max(0,...Q[id].pre.filter(p=>Q[p.id]).map(p=>depth(p.id,seen)+1));seen.delete(id);return memo[id]=v};
+  const pos={},kids={},linked=new Set(),roots=[];let y=10,w=400,labels='';
+  const lvl=(a,b)=>(Q[a].minPlayerLevel||0)-(Q[b].minPlayerLevel||0)||Q[a].who.localeCompare(Q[b].who);
+  [...shown].sort(lvl).forEach(id=>{const up=Q[id].pre.filter(r=>shown.has(r.id)).sort((a,b)=>depth(b.id)-depth(a.id))[0];
+    Q[id].pre.forEach(r=>{if(shown.has(r.id)){linked.add(id);linked.add(r.id)}});
+    if(up)(kids[up.id]??=[]).push(id);else roots.push(id)});
+  const head=t=>{labels+=`<text x="14" y="${y+20}" style="font-size:19px">${t}</text>`;y+=34};
+  const at=(id,x)=>{pos[id]={x,y};w=Math.max(w,x+284)};
+  const place=id=>{at(id,14+depth(id)*320);(kids[id]||[]).forEach((k,n)=>{if(n)y+=70;place(k)})};
+  const chains=roots.filter(id=>linked.has(id)),solo=roots.filter(id=>!linked.has(id));
+  if(chains.length){head('Quest chains: each arrow points to what it unlocks');chains.forEach(id=>{place(id);y+=84})}
+  if(solo.length){const cols=Math.max(1,Math.floor(($('tree').clientWidth/zoom-20)/284)),by={};
+    solo.forEach(id=>(by[gateKey(Q[id])]??=[]).push(id));
+    Object.keys(by).sort((a,b)=>a.localeCompare(b,undefined,{numeric:true})).forEach(g=>{head(esc('Unlocked by: '+g));
+      by[g].sort((a,b)=>Q[a].eff-Q[b].eff||Q[a].title.localeCompare(Q[b].title)).forEach((id,n)=>{if(n&&n%cols===0)y+=70;at(id,14+(n%cols)*284)});y+=84})}
+  const chain=sel?ancestors(sel):new Set();
+  let edges='',nodes='';
+  Object.entries(pos).forEach(([id,p])=>{const q=Q[id];
+    q.pre.forEach(r=>{const a=pos[r.id];if(!a)return;const hot=(id===sel||chain.has(id))&&chain.has(r.id);
+      edges+=`<path marker-end="url(#arr)" class="edge ${hot?'chain':''}" style="--c:${col(q.who)}" d="M${a.x+270} ${a.y+22}C${a.x+305} ${a.y+22} ${a.x+285} ${p.y+22} ${a.x+320} ${p.y+22}H${p.x}"/>`});
+    const cls=[id===sel?'sel':'',chain.has(id)?'chain':'',done.has(id)?'done':'',ids.includes(id)?'':'fade'].join(' ');
+    const n=q.title.length>25?q.title.slice(0,24)+'…':q.title;
+    const sub=[q.who,q.eff?'Level '+q.eff:'',q.kappaRequired?'Kappa':''].filter(Boolean).join(', ');
+    const nx=Object.keys(Q).filter(k=>Q[k].pre.some(r=>r.id===id)),pv=q.pre.filter(r=>Q[r.id]);
+    const many=a=>Q[a[0]].title+(a.length>1?` +${a.length-1}`:'');
+    let need=[...loyalty(q).map(gateText),q.w?.n?`${Math.min(have(q),q.w.n)}/${q.w.n} LL${q.w.need} quests`:'',...extras(q),pv.length?'After '+many(pv.map(r=>r.id)):'',nx.length?'Leads to '+many(nx):''].filter(Boolean).join(', ')||'No other condition listed';
+    const full=need;if(need.length>40)need=need.slice(0,39)+'…';
+    nodes+=`<g class="q ${cls}" style="--c:${col(q.who)}" data-id="${esc(id)}" tabindex="0"><title>${esc(q.title)}: ${esc(full)}</title><rect class="box" x="${p.x}" y="${p.y}" width="270" height="60" rx="8"/><rect class="stripe" x="${p.x}" y="${p.y+8}" width="5" height="44"/><text x="${p.x+56}" y="${p.y+20}">${esc(n)}</text><text class="sub" x="${p.x+56}" y="${p.y+36}">${esc(sub)}</text><text class="sub" x="${p.x+56}" y="${p.y+51}">${esc(need)}</text><circle cx="${p.x+30}" cy="${p.y+30}" r="18" style="fill:var(--c)"/><text x="${p.x+30}" y="${p.y+35}" text-anchor="middle">${esc(q.who[0])}</text>${IMG[q.who]?`<image href="${esc(IMG[q.who])}" x="${p.x+12}" y="${p.y+12}" width="36" height="36" preserveAspectRatio="xMidYMid slice" style="clip-path:circle(50%)" onerror="this.remove()"/>`:''}<g data-tick="${esc(id)}" tabindex="0" role="checkbox" aria-checked="${done.has(id)}" aria-label="Completed: ${esc(q.title)}"><rect class="tick" x="${p.x+236}" y="${p.y+10}" width="24" height="24" rx="6"/>${done.has(id)?`<path class="mark" d="M${p.x+241} ${p.y+22}l5 5l9 -10"/>`:''}</g></g>`});
+  chips();
+  $('tree').innerHTML=`<svg width="${w*zoom}" height="${y*zoom}" viewBox="0 0 ${w} ${y}"><defs><marker id="arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="9" markerHeight="9" markerUnits="userSpaceOnUse" orient="auto"><path d="M0 0L10 5L0 10z" style="fill:var(--dim)"/></marker></defs>${edges}${labels}${nodes}</svg>`;
+}
+
+const section=(h,a)=>a.length?`<h3>${h}</h3><ul>${a.map(x=>`<li>${x}</li>`).join('')}</ul>`:'';
+const qlink=id=>`<span class="link" data-id="${esc(id)}">${esc(Q[id]?.title||id)}</span>${done.has(id)?' ✓':''}`;
+function show(){
+  const q=Q[sel];if(!q)return;
+  const gates=loyalty(q).map(g=>esc(gateText(g))+(g.lv?`<br><small>${esc(g.name)} LL${g.v} needs player level ${g.lv.requiredPlayerLevel??'?'}, reputation ${g.lv.requiredReputation??'?'}, ${(g.lv.requiredCommerce??0).toLocaleString()} spent</small>`:''));
+  if(q.eff)gates.unshift(`Player level ${q.eff}`+(q.eff>(q.minPlayerLevel||0)?' <small>(set by loyalty or an earlier quest)</small>':''));
+  if(q.w?.n)gates.push(esc(`${countText(q)} (you have ticked ${have(q)})`));
+  gates.push(...extras(q).map(esc));
+  const objs=(q.objectives||[]).map(o=>{const it=itemsOf(o);
+    return esc(q.t(o.description))+(o.count>1?` × ${o.count}`:'')+(o.foundInRaid?' <b>(found in raid)</b>':'')+(o.optional?' (optional)':'')+
+    (it.length?`<br><small>${esc(it.slice(0,6).join(' / '))}${it.length>6?' and more':''}</small>`:'')});
+  const keys=[...(q.neededKeys||[]).map(k=>k.keys||[]),...(q.objectives||[]).flatMap(o=>o.requiredKeys||[])]
+    .map(g=>esc([].concat(g).map(k=>names[ref(k)]||ref(k)).join(' or '))).filter(Boolean);
+  const next=Object.keys(Q).filter(id=>Q[id].pre.some(p=>p.id===sel));
+  $('info').innerHTML=`<h2 style="--c:${col(q.who)}">${pic(q.who)}${esc(q.title)}</h2><small>${esc(q.who)} · ${esc(mapsOf(q).join(', ')||'Any map')}${q.kappaRequired?' · Kappa':''}${q.lightkeeperRequired?' · Lightkeeper':''}</small>
+  <p><label><input type="checkbox" id="chk" ${done.has(sel)?'checked':''}> Completed</label> <button id="allpre">Complete this and all before it</button></p>`+
+  section('To unlock',gates)+section('Previous quests',q.pre.map(p=>qlink(p.id)+` <small>${esc(p.status.join(' or '))}</small>`))+
+  section('Objectives',objs)+section('Keys',[...new Set(keys)])+section('Whole chain before this',[...ancestors(sel)].reverse().map(qlink))+
+  section('Unlocks',next.map(qlink))+
+  (q.wikiLink?`<p><a href="${esc(q.wikiLink)}" target="_blank" rel="noopener">Open wiki page</a> <button id="wiki">Load wiki notes</button></p><div id="notes"></div>`:'');
+  $('chk').onchange=e=>toggle([sel],e.target.checked);$('allpre').onclick=()=>toggle([sel,...ancestors(sel)],true);
+  if($('wiki'))$('wiki').onclick=()=>wiki(q);
+}
+async function wiki(q){
+  const box=$('notes');box.textContent='Loading…';
+  try{
+    const page=decodeURIComponent(q.wikiLink.split('/wiki/')[1]);
+    const j=await (await fetch('https://escapefromtarkov.fandom.com/api.php?action=parse&prop=text&format=json&origin=*&redirects=1&page='+encodeURIComponent(page))).json();
+    const doc=new DOMParser().parseFromString(j.parse.text['*'],'text/html');
+    let on=false,out=[];
+    doc.querySelector('.mw-parser-output').childNodes.forEach(n=>{
+      if(n.nodeName==='H2'){const h=n.textContent.replace('[]','').trim();on=/Requirements|Guide/.test(h);if(on)out.push(`<h3>${esc(h)}</h3>`)}
+      else if(on&&n.textContent.trim())out.push(`<p>${esc(n.textContent.trim())}</p>`)});
+    box.innerHTML=(out.join('')||'No requirements or guide section on this page.')+'<small>From the Escape from Tarkov Wiki (CC BY-NC-SA).</small>';
+  }catch(e){box.textContent='Could not load the wiki notes. Use the link above.'}
+}
+function redraw(f){const t=$('tree'),x=t.scrollLeft,y=t.scrollTop;f();t.scrollTo(x,y)}
+function pick(e){const k=e.target.closest('[data-tick]');if(k){const i=k.dataset.tick;redraw(()=>toggle([i],!done.has(i)));return}
+  const n=e.target.closest('[data-id]');if(!n)return;sel=n.dataset.id;redraw(draw);show()}
+$('tree').onclick=$('info').onclick=pick;
+$('tree').onkeydown=e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();pick(e)}};
+$('chips').onclick=e=>{const b=e.target.closest('[data-t]');if(b){$('trader').value=b.dataset.t;draw();$('tree').scrollTo(0,0)}};
+['trader','map','kappa'].forEach(i=>$(i).onchange=draw);$('search').oninput=draw;$('mode').onchange=load;
+function setLevel(v){const n=v===''?'':Math.min(79,Math.max(1,Math.round(+v)||1));$('level').value=n;$('slide').value=n||79;
+  try{localStorage.setItem('quest-level',n)}catch(e){}draw();$('tree').scrollTo(0,0)}
+$('slide').oninput=e=>setLevel(e.target.value);$('level').onchange=e=>setLevel(e.target.value);
+$('hide').onchange=$('now').onchange=draw;
+try{const v=localStorage.getItem('quest-level');if(v){$('level').value=v;$('slide').value=v}}catch(e){}
+$('in').onclick=()=>{zoom*=1.25;draw()};$('out').onclick=()=>{zoom/=1.25;draw()};
+load();
+</script></body></html>
